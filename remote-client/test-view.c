@@ -56,6 +56,14 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
    of the last child at the point X, Y shows in the window of the
    root, at X, Y plus the sum of the offsets of the chain.
 
+   The focus examples ask the view for the focus of a frame, as a
+   focus-frame message does.  Xvfb has no window manager, so the
+   request gives the focus of X to the window at once, and the view
+   sends the focus message of the root of that window.  Each example
+   makes two requests, for two windows, and waits for the focus
+   message that comes after each request.  Thus a focus message from
+   before a request does not make an example pass.
+
    The scale examples give the view the scale 2, as a window on a
    desktop with the scale 2 does.  The frames then have device pixels,
    and GTK has logical pixels: one logical pixel has 2 by 2 device
@@ -92,6 +100,10 @@ enum { WAIT_LIMIT = 3000000 };
 /* The place and the size of the child frame of the examples.  */
 enum { CHILD = 2, CHILD_X = 50, CHILD_Y = 40, CHILD_WIDTH = 60,
        CHILD_HEIGHT = 30 };
+
+/* A second root frame of the focus examples, and a frame that does
+   not exist.  */
+enum { OTHER_ROOT = 3, NO_FRAME = 99 };
 
 /* The number of trials of the menu law.  */
 enum { TRIALS = 40 };
@@ -161,6 +173,14 @@ struct example
 static bool show_example (uint32_t, uint32_t);
 static bool icon_example (void);
 static bool focus_example (bool);
+static bool focus_frame_example (void);
+static bool focus_child_example (void);
+static bool focus_hidden_example (void);
+static bool focus_unknown_example (void);
+static bool focus_in_after (struct example *, int, uint32_t);
+static bool no_focus_after (const struct example *, int);
+static void wait_for_windows (void);
+static bool all_windows_mapped_p (void);
 static bool resize_example (uint32_t, uint32_t, int, int);
 static bool define_example (uint32_t, uint32_t, uint32_t, uint32_t);
 static bool wait_for_size (GtkWindow *, int, int);
@@ -254,7 +274,11 @@ static void define_frame (struct example *, uint32_t, uint32_t);
 static GtkWindow *frame_window (void);
 static void change_focus (GtkWindow *, bool);
 static bool wait_for_message (struct example *, const struct rd_message *);
+static bool wait_for_message_after (struct example *, int,
+				    const struct rd_message *);
 static bool sent_p (const struct sent *, const struct rd_message *);
+static bool sent_after_p (const struct sent *, int,
+			  const struct rd_message *);
 static bool same_message_p (const struct rd_message *,
 			    const struct rd_message *);
 static void record_message (void *, const struct rd_message *);
@@ -285,6 +309,8 @@ main (int argc, char **argv)
   bool passed = (show_example (300, 200) && show_example (640, 480)
 		 && icon_example ()
 		 && focus_example (true) && focus_example (false)
+		 && focus_frame_example () && focus_child_example ()
+		 && focus_hidden_example () && focus_unknown_example ()
 		 && resize_example (300, 200, 420, 260)
 		 && resize_example (600, 400, 300, 200)
 		 && define_example (300, 200, 500, 350)
@@ -367,6 +393,134 @@ focus_example (bool in)
     fprintf (stderr, "test-view: no focus message (in %d)\n", in);
   end_example (example);
   return passed;
+}
+
+/* The server asks for the focus of the root frame OTHER_ROOT, and
+   then of the root frame 1.  After each request, the view must send
+   the focus message of that frame.  */
+static bool
+focus_frame_example (void)
+{
+  struct example *example = start_example (300, 200);
+  define_any_frame (example, OTHER_ROOT, 300, 200);
+  wait_for_windows ();
+  int start = example->sent.count;
+  rc_view_focus (example->view, OTHER_ROOT);
+  bool passed = focus_in_after (example, start, OTHER_ROOT);
+  start = example->sent.count;
+  rc_view_focus (example->view, 1);
+  passed = passed && focus_in_after (example, start, 1);
+  if (!passed)
+    fprintf (stderr, "test-view: a focus request gives no focus message\n");
+  end_example (example);
+  return passed;
+}
+
+/* The server asks for the focus of a child frame while the window of
+   a different root has the focus.  A child has no window, so the
+   window of its root must get the focus, and the view must send the
+   focus message of the root.  */
+static bool
+focus_child_example (void)
+{
+  struct example *example = start_child_example ();
+  define_any_frame (example, OTHER_ROOT, 300, 200);
+  wait_for_windows ();
+  int start = example->sent.count;
+  rc_view_focus (example->view, OTHER_ROOT);
+  bool passed = focus_in_after (example, start, OTHER_ROOT);
+  start = example->sent.count;
+  rc_view_focus (example->view, CHILD);
+  passed = passed && focus_in_after (example, start, 1);
+  if (!passed)
+    fprintf (stderr, "test-view: a focus request for a child frame does "
+	     "not give the focus to its root\n");
+  end_example (example);
+  return passed;
+}
+
+/* The server asks for the focus of a hidden root frame.  The window
+   must stay hidden, and the view must send no focus message.  */
+static bool
+focus_hidden_example (void)
+{
+  struct example *example = start_example (300, 200);
+  place_frame (example, 1, 0, 0, 0, false);
+  while (g_main_context_iteration (NULL, false))
+    ;
+  int start = example->sent.count;
+  rc_view_focus (example->view, 1);
+  run_for (WAIT_LIMIT / 10);
+  bool passed = (!gtk_widget_get_visible (GTK_WIDGET (frame_window ()))
+		 && no_focus_after (example, start));
+  if (!passed)
+    fprintf (stderr, "test-view: a focus request shows a hidden window\n");
+  end_example (example);
+  return passed;
+}
+
+/* The server asks for the focus of a frame that does not exist.  The
+   view must send no focus message.  */
+static bool
+focus_unknown_example (void)
+{
+  struct example *example = start_example (300, 200);
+  int start = example->sent.count;
+  rc_view_focus (example->view, NO_FRAME);
+  run_for (WAIT_LIMIT / 10);
+  bool passed = no_focus_after (example, start);
+  if (!passed)
+    fprintf (stderr, "test-view: a focus request for no frame gives a "
+	     "focus message\n");
+  end_example (example);
+  return passed;
+}
+
+/* Run the main loop until the view of EXAMPLE sent the message that
+   FRAME got the focus, after its first START messages, or until
+   WAIT_LIMIT.  Return true if the view sent it.  */
+static bool
+focus_in_after (struct example *example, int start, uint32_t frame)
+{
+  struct rd_message expected =
+    { .type = RD_FOCUS, .u.focus = { .frame = frame, .in = true } };
+  return wait_for_message_after (example, start, &expected);
+}
+
+/* Return true if the view of EXAMPLE sent no focus message after its
+   first START messages.  */
+static bool
+no_focus_after (const struct example *example, int start)
+{
+  for (int i = start; i < example->sent.count; i++)
+    if (example->sent.messages[i].type == RD_FOCUS)
+      return false;
+  return true;
+}
+
+/* Run the main loop until GTK shows each window, or until WAIT_LIMIT.
+   Then run the events that wait.  A request for the focus of X needs
+   a window that X shows.  */
+static void
+wait_for_windows (void)
+{
+  gint64 end = g_get_monotonic_time () + WAIT_LIMIT;
+  while (!all_windows_mapped_p () && g_get_monotonic_time () < end)
+    g_main_context_iteration (NULL, false);
+  while (g_main_context_iteration (NULL, false))
+    ;
+}
+
+/* Return true if GTK shows each of its windows.  */
+static bool
+all_windows_mapped_p (void)
+{
+  GList *windows = gtk_window_list_toplevels ();
+  bool mapped = true;
+  for (GList *w = windows; w; w = w->next)
+    mapped = mapped && gtk_widget_get_mapped (w->data);
+  g_list_free (windows);
+  return mapped;
 }
 
 /* The server defines a frame of WIDTH, HEIGHT, and the user gives its
@@ -1903,19 +2057,37 @@ change_focus (GtkWindow *window, bool in)
 static bool
 wait_for_message (struct example *example, const struct rd_message *expected)
 {
+  return wait_for_message_after (example, 0, expected);
+}
+
+/* Run the main loop until the view of EXAMPLE sent EXPECTED after its
+   first START messages, or until WAIT_LIMIT.  Return true if the view
+   sent it.  */
+static bool
+wait_for_message_after (struct example *example, int start,
+			const struct rd_message *expected)
+{
   gint64 end = g_get_monotonic_time () + WAIT_LIMIT;
-  while (!sent_p (&example->sent, expected)
+  while (!sent_after_p (&example->sent, start, expected)
 	 && g_get_monotonic_time () < end)
     if (!g_main_context_iteration (NULL, false))
       g_usleep (1000);
-  return sent_p (&example->sent, expected);
+  return sent_after_p (&example->sent, start, expected);
 }
 
 /* Return true if SENT has MESSAGE.  */
 static bool
 sent_p (const struct sent *sent, const struct rd_message *message)
 {
-  for (int i = 0; i < sent->count; i++)
+  return sent_after_p (sent, 0, message);
+}
+
+/* Return true if SENT has MESSAGE after its first START messages.  */
+static bool
+sent_after_p (const struct sent *sent, int start,
+	      const struct rd_message *message)
+{
+  for (int i = start; i < sent->count; i++)
     if (same_message_p (&sent->messages[i], message))
       return true;
   return false;

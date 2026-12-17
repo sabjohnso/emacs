@@ -193,6 +193,13 @@
 ;;     session does not exist.  The client exits with the status 0 for
 ;;     R 0, and with the status 1 for each other R.
 ;;
+;; The message of the focus request block (Focus requests).  The
+;; server sends this message to the client:
+;;
+;; (focus-frame :frame F)
+;;     Give the focus of the desktop to the window that shows the
+;;     frame F, and put that window above the other windows.
+;;
 ;; Each X, Y, CX, CY, TX, and TY is a signed 32-bit integer.  Each W, H,
 ;; CW, and CH is an unsigned 32-bit integer, but W of `draw-fringe' has
 ;; 16 bits, because a row of a fringe bitmap has 16 bits.  Each color
@@ -281,13 +288,19 @@ The block is for the feature HiDPI scale.")
   "The message types of the session block, each with its generator.
 The block is for the feature Session end.")
 
+(defconst remotefns-tests--focus-request-generators
+  '((focus-frame . remotefns-tests--focus-frame))
+  "The message types of the focus request block, each with its generator.
+The block is for the feature Focus requests.")
+
 (defconst remotefns-tests--generators
   (append remotefns-tests--base-generators
           remotefns-tests--image-generators
           remotefns-tests--child-frame-generators
           remotefns-tests--menu-generators
           remotefns-tests--scale-generators
-          remotefns-tests--session-generators)
+          remotefns-tests--session-generators
+          remotefns-tests--focus-request-generators)
   "The message types, each with the function that generates a message.
 The blocks come in the order of the blocks of RD_MESSAGES in
 src/rdproto.h.")
@@ -515,6 +528,10 @@ src/rdproto.h.")
 (defun remotefns-tests--end-session ()
   "Return a random `end-session' message."
   (list 'end-session :reason (rd-gen-integer 0 255)))
+
+(defun remotefns-tests--focus-frame ()
+  "Return a random `focus-frame' message."
+  (list 'focus-frame :frame (rd-gen-uint32)))
 
 (ert-deftest remotefns-tests-each-type-has-generator ()
   "Each message type of the codec has a generator."
@@ -975,11 +992,25 @@ The label and the title have SIZE bytes, and the key is empty."
                                  (remotefns-tests--type-byte 'end-session)
                                  1))))
 
-(ert-deftest remotefns-tests-end-session-is-last-type ()
-  "The session block is the last block, so no type number changes."
+(ert-deftest remotefns-tests-end-session-follows-scale ()
+  "The session block follows the scale block, so no type number changes."
   (skip-unless (featurep 'remote-display))
   (should (= (remotefns-tests--type-byte 'end-session)
              (1+ (remotefns-tests--type-byte 'scale)))))
+
+(ert-deftest remotefns-tests-focus-frame-wire-format ()
+  (skip-unless (featurep 'remote-display))
+  ;; Length 5, the type, frame 7.
+  (should (equal (remote-display--encode '(focus-frame :frame 7))
+                 (unibyte-string 0 0 0 5
+                                 (remotefns-tests--type-byte 'focus-frame)
+                                 0 0 0 7))))
+
+(ert-deftest remotefns-tests-focus-frame-follows-end-session ()
+  "The focus request block follows the session block, so no type number changes."
+  (skip-unless (featurep 'remote-display))
+  (should (= (remotefns-tests--type-byte 'focus-frame)
+             (1+ (remotefns-tests--type-byte 'end-session)))))
 
 (ert-deftest remotefns-tests-font-chunk-limits ()
   "A font-data message has at most `remote-display--max-font-chunk' bytes."

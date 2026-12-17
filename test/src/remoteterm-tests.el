@@ -500,6 +500,16 @@
 ;;      Thus an isearch on a remote frame, for a match in view or out
 ;;      of view, keeps one window and does not use the small window of
 ;;      a slow terminal.
+;; 120. Focus request: `x-focus-frame' on a frame that the client
+;;      knows, with no redisplay, sends one focus-frame message with
+;;      the ID of the frame, and flushes it.  Thus
+;;      `select-frame-set-input-focus' and `other-frame' move the
+;;      focus of the desktop to the window of the frame that they
+;;      select.  `x-focus-frame' on a frame that the client does not
+;;      know sends no focus-frame, because the client has no window
+;;      for the frame.  `x-focus-frame' with a non-nil NOACTIVATE
+;;      sends no focus-frame, because a client can give the focus to
+;;      a window only when it activates the window.
 ;;
 ;; Redisplay does not run in batch mode, so the drawing tests run
 ;; their frames in a daemon.  A property test runs its loop of trials
@@ -2074,6 +2084,56 @@ place-frame and flushes it."
                      remoteterm-tests--place-display)
                     0))
          (should (remoteterm-tests--places-in-output)))))))
+
+(rd-daemon-deftest remoteterm-tests-focus-request
+  "A focus request of a known frame reaches the client (law 120).
+`x-focus-frame', `select-frame-set-input-focus' and `other-frame', with
+no redisplay, send one focus-frame with the ID of the frame, and flush
+it.  The frame is a root frame or a child frame."
+  (remoteterm-tests--for-each-case
+   '((x-focus-frame root) (x-focus-frame child)
+     (select-frame-set-input-focus root) (other-frame root))
+   (lambda (case)
+     (remoteterm-tests--with-place-root root
+       (let* ((target (pcase (cadr case)
+                        ('root (remoteterm-tests--make-frame
+                                remoteterm-tests--place-display nil))
+                        ('child (remoteterm-tests--place-child root)))))
+         (mapc #'remoteterm-tests--show-frame (list root target))
+         (remote-display--take-output remoteterm-tests--place-display)
+         (pcase (car case)
+           ('x-focus-frame (x-focus-frame target))
+           ('select-frame-set-input-focus
+            (select-frame-set-input-focus target))
+           ('other-frame (with-selected-frame root (other-frame 1))))
+         (let ((unflushed (remote-display--unflushed-bytes
+                           remoteterm-tests--place-display)))
+           (should (equal (remoteterm-tests--focus-requests-in-output)
+                          `((:frame ,(remoteterm-tests--frame-id target)))))
+           (should (= unflushed 0))))))))
+
+(rd-daemon-deftest remoteterm-tests-focus-request-none
+  "Some focus requests send no focus-frame (law 120).
+The client has no window for a frame that it does not know.  A request
+with a non-nil NOACTIVATE for a known frame sends no focus-frame."
+  (remoteterm-tests--for-each-case
+   '(unknown no-activate)
+   (lambda (kind)
+     (remoteterm-tests--with-place-root root
+       (let ((new (remoteterm-tests--make-frame
+                   remoteterm-tests--place-display nil)))
+         (remoteterm-tests--show-frame root)
+         (when (eq kind 'no-activate)
+           (remoteterm-tests--show-frame new))
+         (remote-display--take-output remoteterm-tests--place-display)
+         (x-focus-frame new (eq kind 'no-activate))
+         (should-not (remoteterm-tests--focus-requests-in-output)))))))
+
+(defun remoteterm-tests--focus-requests-in-output ()
+  "Return the focus-frame messages that the place session sent."
+  (remoteterm-tests--of-type
+   'focus-frame
+   (remote-display--take-output remoteterm-tests--place-display)))
 
 (rd-daemon-deftest remoteterm-tests-child-frame-place-reconnect
   "A new client gets the same places as the last one (law 78).

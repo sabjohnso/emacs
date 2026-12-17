@@ -99,7 +99,8 @@ enum rd_cursor_kind
   RD_CHILD_FRAME_MESSAGES (MESSAGE)					\
   RD_MENU_MESSAGES (MESSAGE)						\
   RD_SCALE_MESSAGES (MESSAGE)						\
-  RD_SESSION_MESSAGES (MESSAGE)
+  RD_SESSION_MESSAGES (MESSAGE)						\
+  RD_FOCUS_REQUEST_MESSAGES (MESSAGE)
 
 /* The messages of the base protocol.  */
 #define RD_BASE_MESSAGES(MESSAGE)					\
@@ -541,6 +542,23 @@ enum rd_end_reason
    connect again.  The connection closes after this message.  */
 #define RD_END_SESSION_FIELDS(FIELD, ARRAY, M)				\
   FIELD (M, uint8, reason)
+
+/* Focus requests.  */
+
+/* The messages of a focus request.  The server cannot give the focus
+   of the desktop to a frame, because the client has the windows.  Thus
+   the server asks the client for it.  */
+#define RD_FOCUS_REQUEST_MESSAGES(MESSAGE)				\
+  MESSAGE (FOCUS_FRAME, focus_frame, RD_FOCUS_FRAME_FIELDS)
+
+/* A server message: give the focus of the desktop to the window that
+   shows the frame FRAME, and put that window above the other windows.
+   The window of a child frame is the window of its root.  A client
+   ignores a FRAME that it does not show.  The desktop can refuse the
+   request.  When the window gets the focus, the client sends the
+   focus message of the window, as for each change of the focus.  */
+#define RD_FOCUS_FRAME_FIELDS(FIELD, ARRAY, M)				\
+  FIELD (M, uint32, frame)
 
 /* The chunked message types (rdchunk.h).  A row is CHUNKED (ENUM,
    NAME, SERIAL): the type RD_ENUM, and the member NAME of the union of

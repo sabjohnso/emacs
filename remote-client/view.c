@@ -112,6 +112,7 @@ static void show_frame (struct rc_view *, uint32_t);
 static void remove_frame (struct rc_view *, uint32_t);
 static void remove_window (struct rc_view *, uint32_t);
 static void redraw_frame (struct rc_view *, uint32_t);
+static struct rc_window *root_window (struct rc_view *, uint32_t);
 static void place_window (struct rc_view *, uint32_t);
 static void refresh_window (uint32_t, void *, void *);
 static void show_if_visible (struct rc_window *);
@@ -270,6 +271,18 @@ rc_view_reset_places (struct rc_view *view)
   rc_table_each (&view->windows, refresh_window, NULL);
 }
 
+/* gtk_window_present shows a hidden window, so a hidden window gets
+   no request.  On X, gtk_window_present gives the request the time of
+   the last input of the user, which a window manager can need to
+   accept it.  */
+void
+rc_view_focus (struct rc_view *view, uint32_t frame)
+{
+  struct rc_window *window = root_window (view, frame);
+  if (window && gtk_widget_get_visible (window->window))
+    gtk_window_present (GTK_WINDOW (window->window));
+}
+
 void
 rc_view_set_connected (struct rc_view *view, bool connected)
 {
@@ -384,11 +397,18 @@ remove_window (struct rc_view *view, uint32_t frame)
 static void
 redraw_frame (struct rc_view *view, uint32_t frame)
 {
-  uint32_t root = rc_stack_root (view->stack, frame);
-  struct rc_window *window = root ? rc_table_get (&view->windows, root)
-    : NULL;
+  struct rc_window *window = root_window (view, frame);
   if (window)
     gtk_widget_queue_draw (window->area);
+}
+
+/* Return the window of the root of FRAME, which shows FRAME, or NULL
+   if the root has no window.  */
+static struct rc_window *
+root_window (struct rc_view *view, uint32_t frame)
+{
+  uint32_t root = rc_stack_root (view->stack, frame);
+  return root ? rc_table_get (&view->windows, root) : NULL;
 }
 
 /* Make the window of FRAME agree with its place: a child frame has no

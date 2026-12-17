@@ -840,10 +840,11 @@ network_changed (GNetworkMonitor *monitor, gboolean available,
 /* The function of the reader of the mode with windows.  DATA is the
    struct window_mode.  Apply MESSAGE, and show its change.  Ask the
    server for the file of a font that has no face, keep the bytes
-   of a font file, and give the place of a frame to the view.  Give
-   the messages of a popup menu to the menu model and to the view.
-   Record an end-session message: read_session stops the program after
-   the chunk, because the reader still uses the connection.  */
+   of a font file, and give the place of a frame and a focus request
+   to the view.  Give the messages of a popup menu to the menu model
+   and to the view.  Record an end-session message: read_session stops
+   the program after the chunk, because the reader still uses the
+   connection.  */
 static void
 show_message (void *data, const struct rd_message *message)
 {
@@ -857,6 +858,8 @@ show_message (void *data, const struct rd_message *message)
     receive_clipboard (mode, message);
   else if (message->type == RD_PLACE_FRAME)
     rc_view_place (mode->view, &message->u.place_frame);
+  else if (message->type == RD_FOCUS_FRAME)
+    rc_view_focus (mode->view, message->u.focus_frame.frame);
   else if (message->type == RD_MENU_ITEM)
     rc_menu_add (&mode->menus, &message->u.menu_item);
   else if (message->type == RD_SHOW_MENU)

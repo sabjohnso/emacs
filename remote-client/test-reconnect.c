@@ -78,6 +78,11 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
      the program connects again, a child frame that the server does
      not place again does not show.  The test reads the pixels of the
      window through X.
+   - Focus: when the server sends a focus-frame message of a frame,
+     the window of that frame gets the focus, and the program sends
+     the focus message of that frame.  The test does this for a second
+     frame, and then for the first frame.  Xvfb has no window manager,
+     so the request gives the focus of X to the window at once.
    - Menu choice: the program shows the menu of the menu-item and
      show-menu messages.  The keys Down and Return select its first
      item, and the program sends the menu-choice message of that item.
@@ -195,6 +200,9 @@ static bool send_child (int);
 static bool send_clear (int, uint32_t, uint32_t, uint32_t, uint32_t);
 static bool wait_for_color (pid_t, int, int, uint32_t);
 static uint32_t window_pixel (Display *, Window, int, int);
+static bool focus_example (void);
+static bool send_focus_frame (int, uint32_t);
+static bool wait_for_focus_in (int, int, uint32_t);
 static bool menu_choice_example (void);
 static bool menu_cancel_example (void);
 static bool menu_hide_example (void);
@@ -275,6 +283,7 @@ static const struct
     { "font", font_example },
     { "clipboard", clipboard_example },
     { "places", places_example },
+    { "focus", focus_example },
     { "menu choice", menu_choice_example },
     { "menu cancel", menu_cancel_example },
     { "menu hide", menu_hide_example },
@@ -723,6 +732,57 @@ send_clear (int fd, uint32_t frame, uint32_t width, uint32_t height,
 	.u.clear_area = { .frame = frame, .width = width, .height = height,
 			  .color = color } };
   return send_message (fd, &clear);
+}
+
+/* A second root frame of the focus example.  */
+enum { SECOND_FRAME = 9 };
+
+/* The focus example.  */
+static bool
+focus_example (void)
+{
+  struct run run;
+  if (!start_run (&run))
+    return false;
+  struct rd_message second
+    = { .type = RD_DEFINE_FRAME,
+	.u.define_frame = { .frame = SECOND_FRAME, .width = 200,
+			    .height = 100 } };
+  bool passed = (send_define_frame (run.connection)
+		 && send_message (run.connection, &second)
+		 && send_focus_frame (run.connection, SECOND_FRAME)
+		 && wait_for_focus_in (run.connection, CONNECT_LIMIT,
+				       SECOND_FRAME)
+		 && send_focus_frame (run.connection, FRAME)
+		 && wait_for_focus_in (run.connection, CONNECT_LIMIT, FRAME));
+  stop_run (&run);
+  return passed;
+}
+
+/* Ask for the focus of FRAME on the connection FD.  */
+static bool
+send_focus_frame (int fd, uint32_t frame)
+{
+  struct rd_message focus
+    = { .type = RD_FOCUS_FRAME, .u.focus_frame = { .frame = frame } };
+  return send_message (fd, &focus);
+}
+
+/* Wait at most LIMIT milliseconds for the message that FRAME got the
+   focus on the connection FD.  Skip the other messages.  Return false
+   if it does not come.  */
+static bool
+wait_for_focus_in (int fd, int limit, uint32_t frame)
+{
+  int64_t end = now_ms () + limit;
+  struct rd_message message;
+  int64_t left;
+  while ((left = end - now_ms ()) > 0)
+    if (read_message (fd, &message, left) == 1
+	&& message.type == RD_FOCUS && message.u.focus.frame == frame
+	&& message.u.focus.in)
+      return true;
+  return false;
 }
 
 /* Wait at most CONNECT_LIMIT milliseconds until the pixel X, Y of the

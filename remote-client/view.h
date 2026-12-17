@@ -86,6 +86,15 @@ extern void rc_view_place (struct rc_view *view,
    does not place again is not shown.  */
 extern void rc_view_reset_places (struct rc_view *view);
 
+/* Ask the desktop to give the focus to the window that shows FRAME,
+   from a focus-frame message, and to put that window above the other
+   windows.  The window of a child frame is the window of its root.
+   A frame with no window, or with a hidden window, has no effect.
+   The desktop can refuse the request.  When the window gets the focus,
+   the view sends its focus message, as for each change of the
+   focus.  */
+extern void rc_view_focus (struct rc_view *view, uint32_t frame);
+
 /* Show in the title of each window of VIEW whether the client has a
    connection to its server: CONNECTED.  A new view is connected.  */
 extern void rc_view_set_connected (struct rc_view *view, bool connected);

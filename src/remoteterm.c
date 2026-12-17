@@ -112,6 +112,7 @@ static void remote_set_scroll_bar_default_width (struct frame *);
 static void remote_forget_mouse_frame (struct remote_display_info *,
 				       struct frame *);
 static void remote_free_frame_resources (struct frame *);
+static void remote_focus_frame (struct frame *, bool);
 static void remote_frame_rehighlight_hook (struct frame *);
 static void remote_frame_rehighlight (struct remote_display_info *);
 static struct frame *remote_input_frame (struct remote_display_info *,
@@ -1507,6 +1508,28 @@ remote_new_focus_frame (struct remote_display_info *dpyinfo, struct frame *f)
   remote_frame_rehighlight (dpyinfo);
 }
 
+/* The focus_frame_hook.  Ask the client to give the focus of the
+   desktop to the window that shows F, and flush the request, because
+   no redisplay follows.  The session cannot give the focus, because
+   the client has the windows.  The session gets its new focus frame
+   from the focus message of the client (remoteinput.c).  A client has
+   no window for a frame that it does not know, so such a frame sends
+   no request.  A client can give the focus to a window only when it
+   activates the window, so NOACTIVATE sends no request, as in
+   pgtkterm.c.  */
+static void
+remote_focus_frame (struct frame *f, bool noactivate)
+{
+  if (noactivate || !FRAME_REMOTE_OUTPUT (f)->defined)
+    return;
+  struct remote_display_info *dpyinfo = FRAME_DISPLAY_INFO (f);
+  struct rd_message message =
+    { .type = RD_FOCUS_FRAME,
+      .u.focus_frame = { .frame = FRAME_NATIVE_WINDOW (f) } };
+  remote_send_message (dpyinfo, &message);
+  remote_flush (dpyinfo);
+}
+
 /* The frame_rehighlight_hook.  The focus redirection of a frame of
    the session of F changed.  */
 static void
@@ -2451,6 +2474,7 @@ remote_create_terminal (struct remote_display_info *dpyinfo, Lisp_Object name)
   terminal->menu_show_hook = remote_menu_show;
   terminal->read_socket_hook = remote_read_socket;
   terminal->mouse_position_hook = remote_mouse_position;
+  terminal->focus_frame_hook = remote_focus_frame;
   terminal->frame_rehighlight_hook = remote_frame_rehighlight_hook;
   terminal->update_begin_hook = remote_no_op_frame;
   terminal->update_end_hook = remote_update_end;
