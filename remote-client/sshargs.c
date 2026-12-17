@@ -27,12 +27,25 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "sshargs.h"
 
 static int copy_args (const char *const *, const char **);
+static bool remote_valid_p (const struct rc_ssh_remote *);
+static void program_word (const char *, const char *, char *, size_t);
 
-/* The parts of the remote command: the relay, the --listen, the form
-   that gives the socket, and the rest.  */
-static const char command_start[] = RC_PROGRAM " --relay";
-static const char command_eval[] = " \"$(emacsclient --eval '";
+/* The size of a program in the remote command, with its two single
+   quotes and its null byte.  */
+enum { PROGRAM_WORD_SIZE = RC_SSH_PROGRAM_MAX + 3 };
+
+/* The parts of the remote command: the option of the relay, the
+   --listen, the form that gives the socket, and the rest.  The program
+   of the relay comes first, and the emacsclient program comes after
+   command_eval.  */
+static const char command_relay[] = " --relay";
+static const char command_eval[] = " \"$(";
+static const char command_form[] = " --eval '";
 static const char command_end[] = "' | tr -d '\"')\"";
+
+/* The names of the programs with no option: the shell of the host
+   finds them in its PATH.  */
+static const char default_emacsclient[] = "emacsclient";
 
 /* The form that starts a session, and the form that resumes the
    session of a name.  */
@@ -48,32 +61,75 @@ rc_ssh_session_name_p (const char *name)
 }
 
 bool
-rc_ssh_remote_command (const struct rc_listen_spec *spec,
-		       const char *session,
+rc_ssh_program_p (const char *program)
+{
+  size_t length = 0;
+  for (; program[length]; length++)
+    {
+      unsigned char byte = program[length];
+      if (byte == '\'' || byte < 0x20 || byte == 0x7f)
+	return false;
+    }
+  return length >= 1 && length <= RC_SSH_PROGRAM_MAX;
+}
+
+bool
+rc_ssh_remote_command (const struct rc_ssh_remote *remote,
 		       char command[RC_SSH_COMMAND_SIZE])
 {
-  if (session && !rc_ssh_session_name_p (session))
+  if (!remote_valid_p (remote))
     return false;
-  static_assert (sizeof command_start + sizeof " --listen="
-		 + RC_LISTEN_TEXT_SIZE + sizeof command_eval
-		 + sizeof resume_form + RC_SESSION_NAME_MAX
-		 + sizeof command_end <= RC_SSH_COMMAND_SIZE,
+  static_assert (PROGRAM_WORD_SIZE + sizeof command_relay
+		 + sizeof " --listen=" + RC_LISTEN_TEXT_SIZE
+		 + sizeof command_eval + PROGRAM_WORD_SIZE
+		 + sizeof command_form + sizeof resume_form
+		 + RC_SESSION_NAME_MAX + sizeof command_end
+		 <= RC_SSH_COMMAND_SIZE,
 		 "RC_SSH_COMMAND_SIZE is too small");
+  char relay[PROGRAM_WORD_SIZE], emacsclient[PROGRAM_WORD_SIZE];
+  program_word (remote->relay, RC_PROGRAM, relay, sizeof relay);
+  program_word (remote->emacsclient, default_emacsclient, emacsclient,
+		sizeof emacsclient);
   char listen[sizeof " --listen=" + RC_LISTEN_TEXT_SIZE] = "";
-  if (spec)
+  if (remote->spec)
     {
       char format[RC_LISTEN_TEXT_SIZE];
-      rc_listen_spec_format (spec, format);
+      rc_listen_spec_format (remote->spec, format);
       snprintf (listen, sizeof listen, " --listen=%s", format);
     }
   char form[sizeof resume_form + RC_SESSION_NAME_MAX];
-  if (session)
-    snprintf (form, sizeof form, resume_form, session);
+  if (remote->session)
+    snprintf (form, sizeof form, resume_form, remote->session);
   else
     snprintf (form, sizeof form, "%s", start_form);
-  snprintf (command, RC_SSH_COMMAND_SIZE, "%s%s%s%s%s", command_start,
-	    listen, command_eval, form, command_end);
+  snprintf (command, RC_SSH_COMMAND_SIZE, "%s%s%s%s%s%s%s%s", relay,
+	    command_relay, listen, command_eval, emacsclient, command_form,
+	    form, command_end);
   return true;
+}
+
+/* Return true if the session and the programs of REMOTE are safe in
+   the remote command.  A member that is NULL is safe.  */
+static bool
+remote_valid_p (const struct rc_ssh_remote *remote)
+{
+  return ((!remote->session || rc_ssh_session_name_p (remote->session))
+	  && (!remote->relay || rc_ssh_program_p (remote->relay))
+	  && (!remote->emacsclient
+	      || rc_ssh_program_p (remote->emacsclient)));
+}
+
+/* Write the word of the shell that runs PROGRAM to WORD of SIZE bytes:
+   PROGRAM in single quotes, so the shell interprets no byte of it.
+   With PROGRAM NULL, the word is NAME, a name with no special
+   character.  */
+static void
+program_word (const char *program, const char *name, char *word, size_t size)
+{
+  if (program)
+    snprintf (word, size, "'%s'", program);
+  else
+    snprintf (word, size, "%s", name);
 }
 
 int

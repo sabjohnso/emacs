@@ -58,6 +58,16 @@ const struct rc_option rc_options[RC_OPTION_COUNT] = {
   { RC_OPTION_SESSION, "--session", NULL, RC_OPTION_JOINED, "NAME",
     "With --ssh, resume the open session NAME, and do\n"
     "not start a new session" },
+  { RC_OPTION_REMOTE_PROGRAM, "--remote-program", NULL, RC_OPTION_JOINED,
+    "PROGRAM",
+    "With --ssh, run PROGRAM as the relay on HOST\n"
+    "(default: \"" RC_PROGRAM "\" in the PATH of the\n"
+    "SSH shell of HOST)" },
+  { RC_OPTION_REMOTE_EMACSCLIENT, "--remote-emacsclient", NULL,
+    RC_OPTION_JOINED, "PROGRAM",
+    "With --ssh, run PROGRAM as emacsclient on HOST\n"
+    "(default: \"emacsclient\" in the PATH of the SSH\n"
+    "shell of HOST)" },
   { RC_OPTION_RELAY, "--relay", NULL, RC_OPTION_FLAG, NULL,
     "Be the relay for the session socket SOCKET.  It\n"
     "must be the first argument.  The client runs\n"

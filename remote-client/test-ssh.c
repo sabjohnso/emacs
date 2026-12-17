@@ -60,6 +60,16 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
      resume the session NAME, and the client connects to its socket.
    - Bad session: with a --session that is not a name of a session, the
      client exits with the status 1, and does not run SSH.
+   - Programs: with --remote-program=RELAY and
+     --remote-emacsclient=CLIENT, the remote command runs RELAY as the
+     relay and CLIENT as emacsclient, and not the programs of those
+     names in the PATH of the host.  The names of RELAY and CLIENT
+     have a space, a "$", and a ";", which the shell of the host must
+     not interpret.  RELAY and CLIENT each write the name that the
+     shell gave them to a file, so the test knows that the shell ran
+     exactly RELAY and CLIENT.  check-usage.sh has the cases of a program
+     that is not valid, and of these options with no --ssh, because it
+     checks the message of the error.
    - Usage: --ssh with no host, with a socket, or with --render-to, and
      --listen, --connect, or --session with no --ssh, make the program
      exit with the status 1.  */
@@ -118,12 +128,25 @@ struct run
 
 /* How a run starts: the variables of the environment of the fake, as
    "NAME=VALUE" or NULL, and the extra options of the program, or
-   NULL.  */
+   NULL.  With PROGRAMS, the program also gets the options
+   --remote-program and --remote-emacsclient with the other programs
+   of make_bin.  */
 struct setup
 {
   const char *environment[2];
   const char *options[2];
+  bool programs;
 };
+
+/* The other relay and the other emacsclient of make_bin, in the
+   directory of a run.  The names have characters that are special in
+   a shell.  Each program writes its name, as the shell gave it, to
+   the file of its mark.  */
+#define OTHER_BIN "far bin"
+#define OTHER_RELAY OTHER_BIN "/relay $1"
+#define OTHER_CLIENT OTHER_BIN "/client;x"
+#define RELAY_MARK "relay-other"
+#define CLIENT_MARK "eval-other"
 
 static bool start_example (void);
 static bool reconnect_example (void);
@@ -136,6 +159,9 @@ static bool listen_example (void);
 static bool bad_listen_example (void);
 static bool resume_example (void);
 static bool bad_session_example (void);
+static bool programs_example (void);
+static bool make_script (const char *, const char *);
+static bool mark_names_p (const struct run *, const char *, const char *);
 static bool usage_example (void);
 static bool start_run (struct run *, struct setup);
 static int accept_while_running (struct run *);
@@ -179,6 +205,7 @@ static const struct
     { "bad listen", bad_listen_example },
     { "resume", resume_example },
     { "bad session", bad_session_example },
+    { "programs", programs_example },
     { "usage", usage_example },
   };
 
@@ -336,6 +363,19 @@ bad_session_example (void)
 }
 
 static bool
+programs_example (void)
+{
+  struct run run;
+  bool ok = (start_run (&run, (struct setup) { .programs = true })
+	     && end_session (&run)
+	     && mark_names_p (&run, RELAY_MARK, OTHER_RELAY)
+	     && mark_names_p (&run, CLIENT_MARK, OTHER_CLIENT)
+	     && !exists_p (&run, "eval"));
+  stop_run (&run);
+  return ok;
+}
+
+static bool
 usage_example (void)
 {
   static const char *const no_host[] = { "--ssh", NULL };
@@ -378,6 +418,11 @@ start_run (struct run *run, struct setup setup)
       || listen (run->listener, 4) != 0)
     return false;
   char bin[128], path[4096], ssh[160], runtime[96], timeout[32];
+  char relay[160], client[160];
+  snprintf (relay, sizeof relay, "--remote-program=%s/" OTHER_RELAY,
+	    run->directory);
+  snprintf (client, sizeof client, "--remote-emacsclient=%s/" OTHER_CLIENT,
+	    run->directory);
   snprintf (bin, sizeof bin, "%s/bin", run->directory);
   snprintf (path, sizeof path, "%s:%s", bin, getenv ("PATH"));
   snprintf (ssh, sizeof ssh, "--ssh-command=%s/fake-ssh", bin);
@@ -394,10 +439,15 @@ start_run (struct run *run, struct setup setup)
       setenv ("XDG_CACHE_HOME", run->directory, 1);
       for (int i = 0; i < 2 && setup.environment[i]; i++)
 	putenv ((char *) setup.environment[i]);
-      const char *argv[8] = { "emacs-remote-client", timeout, ssh };
+      const char *argv[10] = { "emacs-remote-client", timeout, ssh };
       int argc = 3;
       for (int i = 0; i < 2 && setup.options[i]; i++)
 	argv[argc++] = setup.options[i];
+      if (setup.programs)
+	{
+	  argv[argc++] = relay;
+	  argv[argc++] = client;
+	}
       argv[argc++] = "--ssh";
       argv[argc++] = "testhost";
       execv ("./emacs-remote-client", (char **) argv);
@@ -606,7 +656,11 @@ free_port (void)
 
 /* Make the directory bin of RUN: fake-ssh is this program,
    emacs-remote-client is the program of the test, and emacsclient
-   prints the session socket as Emacs prints a string.  */
+   prints the session socket as Emacs prints a string.  Also make the
+   directory OTHER_BIN of RUN, which is not in the PATH: OTHER_RELAY
+   writes its name to RELAY_MARK and is then the relay, and
+   OTHER_CLIENT writes its name to CLIENT_MARK and prints the session
+   socket.  */
 static bool
 make_bin (const struct run *run)
 {
@@ -629,6 +683,48 @@ make_bin (const struct run *run)
     return false;
   fputs ("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$RD_TEST_DIR/eval\"\n"
 	 "printf '\"%s\"\\n' \"$RD_TEST_SESSION\"\n", file);
+  fclose (file);
+  if (chmod (name, 0700) != 0)
+    return false;
+  snprintf (name, sizeof name, "%s/" OTHER_BIN, run->directory);
+  if (mkdir (name, 0700) != 0)
+    return false;
+  snprintf (name, sizeof name, "%s/" OTHER_RELAY, run->directory);
+  if (!make_script (name,
+		    "printf '%s' \"$0\" > \"$RD_TEST_DIR/" RELAY_MARK "\"\n"
+		    "exec emacs-remote-client \"$@\"\n"))
+    return false;
+  snprintf (name, sizeof name, "%s/" OTHER_CLIENT, run->directory);
+  return make_script (name,
+		      "printf '%s' \"$0\" > \"$RD_TEST_DIR/" CLIENT_MARK
+		      "\"\nprintf '\"%s\"\\n' \"$RD_TEST_SESSION\"\n");
+}
+
+/* Return true if the file MARK of RUN has exactly the name of
+   PROGRAM in the directory of RUN.  */
+static bool
+mark_names_p (const struct run *run, const char *mark, const char *program)
+{
+  char path[160], expected[192], text[192] = "";
+  snprintf (path, sizeof path, "%s/%s", run->directory, mark);
+  snprintf (expected, sizeof expected, "%s/%s", run->directory, program);
+  FILE *file = fopen (path, "r");
+  if (!file)
+    return false;
+  text[fread (text, 1, sizeof text - 1, file)] = 0;
+  fclose (file);
+  return strcmp (text, expected) == 0;
+}
+
+/* Make the file NAME a script of sh with the lines BODY, which the
+   user can run.  */
+static bool
+make_script (const char *name, const char *body)
+{
+  FILE *file = fopen (name, "w");
+  if (!file)
+    return false;
+  fprintf (file, "#!/bin/sh\n%s", body);
   fclose (file);
   return chmod (name, 0700) == 0;
 }

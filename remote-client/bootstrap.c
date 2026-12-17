@@ -39,15 +39,14 @@ static bool read_output (int, bool, char *, size_t);
 
 bool
 rc_bootstrap (const char *ssh, const char *host,
-	      const struct rc_listen_spec *spec, const char *session,
-	      struct rc_relay_line *line)
+	      const struct rc_ssh_remote *remote, struct rc_relay_line *line)
 {
   char command[RC_SSH_COMMAND_SIZE];
   const char *args[RC_SSH_ARGS_SIZE];
-  if (!rc_ssh_remote_command (spec, session, command))
+  if (!rc_ssh_remote_command (remote, command))
     {
-      fprintf (stderr, RC_PROGRAM ": %s: not a name of a session\n",
-	       session);
+      fprintf (stderr, RC_PROGRAM ": the session or a program of the "
+	       "remote command is not valid\n");
       return false;
     }
   rc_ssh_bootstrap_args (ssh, host, command, args);

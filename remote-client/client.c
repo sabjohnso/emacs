@@ -56,7 +56,12 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
    ADDRESS, or by default at the host name that "ssh -G HOST" gives.
    With --session=NAME, the program resumes the open session NAME on
    HOST, and does not start a new session.  NAME has letters, digits,
-   and "-" characters, as sshargs.h says.
+   and "-" characters, as sshargs.h says.  With
+   --remote-program=PROGRAM, PROGRAM is the relay on HOST, and with
+   --remote-emacsclient=PROGRAM, PROGRAM is the emacsclient of HOST.
+   By default, the SSH shell of HOST finds "emacs-remote-client" and
+   "emacsclient" in its PATH, which can be different from the PATH of
+   an interactive shell.
 
    With --relay, the program is the relay of relay.h for the session
    socket SOCKET.  It opens no window.  It listens at the place of the
@@ -146,7 +151,9 @@ enum write_state
    or NULL.  HOST is the host of --ssh, or NULL; then SOCKET is the
    session socket.  SSH is the program of --ssh-command.  LISTEN is
    the spec of --listen, if HAS_LISTEN.  CONNECT is the address of
-   --connect, or NULL.  SESSION is the name of --session, or NULL.  */
+   --connect, or NULL.  SESSION is the name of --session, or NULL.
+   REMOTE_PROGRAM and REMOTE_EMACSCLIENT are the programs of
+   --remote-program and --remote-emacsclient, or NULL.  */
 struct options
 {
   const char *png;
@@ -158,6 +165,8 @@ struct options
   struct rc_listen_spec listen;
   const char *connect;
   const char *session;
+  const char *remote_program;
+  const char *remote_emacsclient;
 };
 
 /* The state of the mode --render-to.  */
@@ -228,6 +237,7 @@ struct window_mode
 };
 
 static struct options parse_options (int, char **);
+static const char *remote_program (const char *);
 static struct rc_stream *open_session (const struct options *,
 				       struct rc_connector *,
 				       struct rc_direct **);
@@ -412,6 +422,12 @@ parse_options (int argc, char **argv)
 	      exit (1);
 	    }
 	  break;
+	case RC_OPTION_REMOTE_PROGRAM:
+	  options.remote_program = remote_program (value);
+	  break;
+	case RC_OPTION_REMOTE_EMACSCLIENT:
+	  options.remote_emacsclient = remote_program (value);
+	  break;
 	case RC_OPTION_RELAY:
 	  usage_error ("--relay must be the first argument");
 	  break;
@@ -432,11 +448,26 @@ parse_options (int argc, char **argv)
 	usage_error ("SOCKET or --ssh HOST is necessary");
       if (arg != argc - 1)
 	usage_error ("%s: only one SOCKET is valid", argv[arg + 1]);
-      if (options.has_listen || options.connect || options.session)
-	usage_error ("--listen, --connect, and --session need --ssh");
+      if (options.has_listen || options.connect || options.session
+	  || options.remote_program || options.remote_emacsclient)
+	usage_error ("--listen, --connect, --session, --remote-program, "
+		     "and --remote-emacsclient need --ssh");
     }
   options.socket = options.host ? NULL : argv[arg];
   return options;
+}
+
+/* Return VALUE if it can be the name of a program on the host
+   (sshargs.h).  Else exit with a message.  */
+static const char *
+remote_program (const char *value)
+{
+  if (!rc_ssh_program_p (value))
+    {
+      fprintf (stderr, RC_PROGRAM ": %s: not a program\n", value);
+      exit (1);
+    }
+  return value;
 }
 
 /* Connect to the session of OPTIONS, and return the stream, or NULL
@@ -467,9 +498,12 @@ open_ssh_session (const struct options *options,
   if (!address)
     return NULL;
   struct rc_relay_line line;
-  if (!rc_bootstrap (options->ssh, options->host,
-		     options->has_listen ? &options->listen : NULL,
-		     options->session, &line))
+  struct rc_ssh_remote remote =
+    { .spec = options->has_listen ? &options->listen : NULL,
+      .session = options->session,
+      .relay = options->remote_program,
+      .emacsclient = options->remote_emacsclient };
+  if (!rc_bootstrap (options->ssh, options->host, &remote, &line))
     return NULL;
   *direct = rc_direct_new (address, &line);
   if (!*direct)

@@ -125,6 +125,8 @@ usage|b: only one SOCKET is valid|./a b
 usage|need --ssh|--listen=127.0.0.1 ./no-socket
 usage|need --ssh|--connect=127.0.0.1 ./no-socket
 usage|need --ssh|--session=remote-2 ./no-socket
+usage|need --ssh|--remote-program=/x ./no-socket
+usage|need --ssh|--remote-emacsclient=/x ./no-socket
 usage|--relay must be the first argument|--timeout=100 --relay ./no-socket
 usage|--relay needs [--listen=SPEC] SOCKET|--relay
 usage|--relay needs [--listen=SPEC] SOCKET|--relay --listen=127.0.0.1
@@ -132,6 +134,8 @@ usage|--relay needs [--listen=SPEC] SOCKET|--relay --timeout=100 ./no-socket
 usage|--relay needs [--listen=SPEC] SOCKET|--relay ./a ./b
 error|localhost: not a listen spec|--ssh-command=false --listen=localhost --ssh host
 error|a_b: not a name of a session|--ssh-command=false --session=a_b --ssh host
+error|: not a program|--ssh-command=false --remote-program= --ssh host
+error|a'b: not a program|--ssh-command=false --remote-emacsclient=a'b --ssh host
 error|localhost: not a listen spec|--relay --listen=localhost ./no-socket
 error|./no-socket: not a socket|--relay --listen=127.0.0.1 ./no-socket
 error|-: not a socket|--relay --listen=127.0.0.1 -
@@ -144,6 +148,6 @@ error|host: |--ssh-command=false --connect=127.0.0.1 --listen=127.0.0.1 --sessio
 ok|Usage: $program|--timeout=100 --help
 ok|$program $version|--timeout=100 -V
 EOF
-[ $count = 37 ] || fail "the table has $count cases, not 37"
+[ $count = 41 ] || fail "the table has $count cases, not 41"
 
 exit $status

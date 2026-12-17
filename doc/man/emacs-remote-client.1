@@ -95,6 +95,23 @@ host name that "ssh \-G HOST" gives.
 With \-\-ssh, resume the open session NAME, and do not start a new
 session.  NAME has 1 to 32 letters, digits, and "\-" characters.
 .TP
+.B \-\-remote\-program=PROGRAM
+With \-\-ssh, run PROGRAM as the relay on HOST.  The default is
+"emacs\-remote\-client" in the PATH of the SSH shell of HOST.  That
+PATH can be different from the PATH of an interactive shell: on many
+systems, the shell of an SSH command does not read the files that add
+directories such as "~/.local/bin".  PROGRAM has at most 255 bytes,
+and no single quote or control character.  PROGRAM is literal: the
+shell of HOST expands no "~" and no variable in it.  A PROGRAM that
+has a "/" and does not start with "/" is relative to the home
+directory on HOST, for example ".local/bin/emacs\-remote\-client".
+The shell of the user on HOST must be a POSIX shell.
+.TP
+.B \-\-remote\-emacsclient=PROGRAM
+With \-\-ssh, run PROGRAM as emacsclient on HOST.  The default is
+"emacsclient" in the PATH of the SSH shell of HOST.  PROGRAM has the
+same limits as the PROGRAM of \-\-remote\-program.
+.TP
 .B \-\-relay
 Be the relay for the session socket SOCKET.  It must be the first
 argument.  The client runs "emacs\-remote\-client \-\-relay" on HOST
@@ -135,6 +152,15 @@ Resume the open session "remote\-2" on that host:
 .PP
 .RS
 emacs\-remote\-client \-\-ssh workstation \-\-session=remote\-2
+.RE
+.PP
+Start a new session on that host with the programs of an Emacs that
+is not in the PATH of its SSH shell:
+.PP
+.RS
+emacs\-remote\-client \-\-ssh workstation
+\-\-remote\-program=/opt/emacs/bin/emacs\-remote\-client
+\-\-remote\-emacsclient=/opt/emacs/bin/emacsclient
 .RE
 .SH "SEE ALSO"
 .BR emacs (1),
